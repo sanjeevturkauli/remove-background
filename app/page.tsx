@@ -2,7 +2,6 @@
 
 import Image from "next/image";
 import { useState, useCallback, useRef, useMemo, memo } from "react";
-import { removeBackground } from "@imgly/background-removal";
 import { motion, AnimatePresence } from "framer-motion";
 import { FiUpload, FiSliders, FiDownload, FiX } from "react-icons/fi";
 
@@ -10,6 +9,7 @@ type ImagePair = {
   id: string;
   original: File;
   processed: string | null;
+  isProcessing?: boolean;
 };
 
 // Memoized ImagePairComponent
@@ -42,7 +42,16 @@ const ImagePairComponent = memo(({ pair, onRemove }: { pair: ImagePair; onRemove
         </div>
         <div>
           <h3 className="text-lg font-semibold mb-2 text-indigo-900">Processed</h3>
-          {pair.processed ? (
+          {pair.isProcessing ? (
+            <div className="w-full pt-[100%] relative bg-gray-200 rounded-lg">
+              <div className="absolute inset-0 flex items-center justify-center">
+                <svg className="animate-spin h-10 w-10 text-indigo-600" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                </svg>
+              </div>
+            </div>
+          ) : pair.processed ? (
             <>
               <div className="relative w-full pt-[100%]">
                 <Image
@@ -127,8 +136,6 @@ export default function Home() {
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Remove the useEffect hook that was preloading the model
-
   const handleImageUpload = useCallback((files: FileList | null) => {
     if (files) {
       if (imagePairs.length > 0) {
@@ -141,7 +148,8 @@ export default function Home() {
       const newPairs = Array.from(files).map(file => ({
         id: Math.random().toString(36).substr(2, 9),
         original: file,
-        processed: null
+        processed: null,
+        isProcessing: false
       }));
       setImagePairs(newPairs);
     }
@@ -175,25 +183,38 @@ export default function Home() {
     if (imagePairs.length === 0) return;
 
     setIsProcessing(true);
-    try {
-      const updatedPairs = await Promise.all(
-        imagePairs.map(async (pair) => {
-          if (pair.processed) return pair;
-          const blob = await removeBackground(pair.original, {
-            output: { 
-              quality: quality / 100,
-            },
-          });
-          const url = URL.createObjectURL(blob);
-          return { ...pair, processed: url };
-        })
-      );
-      setImagePairs(updatedPairs);
-    } catch (error) {
-      console.error("Error removing background:", error);
-    } finally {
-      setIsProcessing(false);
+    
+    for (const pair of imagePairs) {
+      if (pair.processed) continue;
+      
+      try {
+        // Mark as processing
+        setImagePairs(prev => prev.map(p => 
+          p.id === pair.id ? { ...p, isProcessing: true } : p
+        ));
+
+        // Use client-side processing
+        const { removeBackground } = await import('@imgly/background-removal');
+        const blob = await removeBackground(pair.original, {
+          output: { 
+            quality: quality / 100,
+          },
+        });
+        const url = URL.createObjectURL(blob);
+
+        // Update with result
+        setImagePairs(prev => prev.map(p => 
+          p.id === pair.id ? { ...p, processed: url, isProcessing: false } : p
+        ));
+      } catch (error) {
+        console.error("Error removing background:", error);
+        setImagePairs(prev => prev.map(p => 
+          p.id === pair.id ? { ...p, isProcessing: false } : p
+        ));
+      }
     }
+    
+    setIsProcessing(false);
   }, [imagePairs, quality]);
 
   const handleRemoveImage = useCallback((id: string) => {
@@ -204,7 +225,6 @@ export default function Home() {
     setQuality(Number(e.target.value));
   }, []);
 
-  // Memoize the image pairs rendering
   const renderedImagePairs = useMemo(() => (
     <AnimatePresence>
       {imagePairs.map((pair) => (
@@ -279,7 +299,6 @@ export default function Home() {
                 )}
               </button>
               
-              {/* Add note about first processing time */}
               <p className="text-sm text-gray-600 mt-2 text-center">
                 Note: The first processing may take a bit longer as the model loads.
               </p>
